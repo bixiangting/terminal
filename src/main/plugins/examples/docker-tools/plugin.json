@@ -1,0 +1,42 @@
+{
+  "name": "docker-tools",
+  "version": "1.0.0",
+  "description": "Docker 命令补全和管理工具",
+  "author": "Termianl Team",
+  "main": "index.js",
+  "activationEvents": [
+    "onCommand:docker"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "docker.ps",
+        "title": "Docker: 查看运行容器",
+        "category": "Docker"
+      },
+      {
+        "command": "docker.images",
+        "title": "Docker: 查看镜像",
+        "category": "Docker"
+      },
+      {
+        "command": "docker.clean",
+        "title": "Docker: 清理未使用资源",
+        "category": "Docker"
+      }
+    ],
+    "completions": [
+      {
+        "command": "docker",
+        "file": "completions/docker.json"
+      },
+      {
+        "command": "docker-compose",
+        "file": "completions/docker-compose.json"
+      }
+    ]
+  },
+  "permissions": [
+    "shell"
+  ]
+}

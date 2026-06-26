@@ -1,0 +1,38 @@
+{
+  "name": "git-extended",
+  "version": "1.0.0",
+  "description": "Git 命令增强插件，提供智能分支管理和工作流支持",
+  "author": "Termianl Team",
+  "main": "index.js",
+  "activationEvents": [
+    "workspaceContains:.git"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "git.quickCommit",
+        "title": "Git: 快速提交",
+        "category": "Git"
+      },
+      {
+        "command": "git.switchBranch",
+        "title": "Git: 切换分支",
+        "category": "Git"
+      },
+      {
+        "command": "git.createBranch",
+        "title": "Git: 创建分支",
+        "category": "Git"
+      }
+    ],
+    "completions": [
+      {
+        "command": "git",
+        "file": "completions/git.json"
+      }
+    ]
+  },
+  "permissions": [
+    "shell"
+  ]
+}
