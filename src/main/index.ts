@@ -3,8 +3,9 @@
  */
 
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
+import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import { join } from 'path';
-import { PtySession } from './core/pty/pty-session';
+import { z } from 'zod';
 import { SessionManager } from './core/pty/session-manager';
 import { ConfigManager } from './core/config/config-manager';
 import { CompletionEngine } from './core/completion/completion-engine';
@@ -14,320 +15,449 @@ import { ShellHookManager } from './core/shell/shell-hook';
 import { URLSchemeManager } from './core/url-scheme';
 import { PerformanceMonitor } from './core/performance';
 import { IPC_CHANNELS } from '../shared/constants';
+import { isUnsafeObjectKey } from '../shared/utils';
 import type { PtyOptions, PtyResizeOptions } from '../shared/types';
 
-// 单例管理器
-let mainWindow: BrowserWindow | null = null;
-let sessionManager: SessionManager | null = null;
-let configManager: ConfigManager | null = null;
-let completionEngine: CompletionEngine | null = null;
-let pluginManager: PluginManager | null = null;
-let historyManager: HistoryManager | null = null;
-let shellHookManager: ShellHookManager | null = null;
-let urlSchemeManager: URLSchemeManager | null = null;
-let performanceMonitor: PerformanceMonitor | null = null;
+const SessionIdSchema = z.string().min(1).max(256);
+const PtyCreateSchema = z.object({
+  shell: z.string().min(1).max(4096).optional(),
+  args: z.array(z.string().max(4096)).max(128).optional(),
+  cwd: z.string().min(1).max(4096).optional(),
+  env: z.record(z.string().max(256), z.string().max(32768)).optional(),
+  cols: z.number().int().min(1).max(2000).optional(),
+  rows: z.number().int().min(1).max(1000).optional(),
+}).strict();
+const PtyWriteDataSchema = z.string().min(1);
+const PtyResizeSchema = z.object({
+  cols: z.number().int().min(1).max(2000),
+  rows: z.number().int().min(1).max(1000),
+});
+const ConfigKeySchema = z.string().min(1).max(256).refine(
+  (key) => key.split('.').every((part) => part.length > 0 && !isUnsafeObjectKey(part)),
+  'Invalid config key',
+);
+const PluginCommandSchema = z.string().min(1).max(256);
+const HistoryRecordSchema = z.object({
+  command: z.string().min(1).max(10_000),
+  directory: z.string().min(1).max(4096).default(process.env.HOME || '/'),
+  exitCode: z.number().int().optional(),
+  durationMs: z.number().int().nonnegative().optional(),
+  shellType: z.string().min(1).max(128).default(process.env.SHELL || 'shell'),
+  sessionId: z.string().min(1).max(256).default('manual'),
+}).strict();
+const HistorySearchSchema = z.object({
+  query: z.string().max(1024).default(''),
+  limit: z.number().int().min(1).max(100).default(20),
+  directory: z.string().max(4096).optional(),
+  shellType: z.string().max(128).optional(),
+  orderBy: z.enum(['recent', 'frequent']).default('recent'),
+}).strict();
+const HistoryRecentSchema = z.object({
+  limit: z.number().int().min(1).max(100).default(20),
+}).strict();
+const HistoryDeleteSchema = z.object({
+  id: z.number().int().positive().optional(),
+  command: z.string().min(1).max(10_000).optional(),
+}).strict().refine((value) => value.id !== undefined || value.command !== undefined, {
+  message: 'Either id or command is required',
+});
 
-/**
- * 创建主窗口
- */
-function createMainWindow(): BrowserWindow {
-  const config = configManager?.getConfig();
+class Application {
+  private mainWindow: BrowserWindow | null = null;
+  private sessionManager!: SessionManager;
+  private configManager!: ConfigManager;
+  private completionEngine!: CompletionEngine;
+  private pluginManager!: PluginManager;
+  private historyManager!: HistoryManager;
+  private shellHookManager!: ShellHookManager;
+  private urlSchemeManager!: URLSchemeManager;
+  private performanceMonitor!: PerformanceMonitor;
 
-  const window = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    minWidth: 800,
-    minHeight: 600,
-    title: 'Terminal',
-    titleBarStyle: 'hiddenInset',
-    backgroundColor: config?.colors.background || '#1e1e2e',
-    webPreferences: {
-      preload: join(__dirname, 'preload.js'),
-      nodeIntegration: false,
-      contextIsolation: true,
-      sandbox: false, // 需要 node-pty
-    },
-    show: false,
-  });
+  async initialize(): Promise<void> {
+    this.performanceMonitor = new PerformanceMonitor();
+    this.configManager = new ConfigManager();
+    this.historyManager = new HistoryManager();
+    this.shellHookManager = new ShellHookManager();
 
-  // 开发环境加载 Vite 开发服务器
-  if (process.env.NODE_ENV === 'development') {
-    window.loadURL('http://localhost:5173');
-    window.webContents.openDevTools();
-  } else {
-    window.loadFile(join(__dirname, '../renderer/index.html'));
+    this.urlSchemeManager = new URLSchemeManager();
+    this.urlSchemeManager.register();
+
+    this.sessionManager = new SessionManager();
+    this.completionEngine = new CompletionEngine();
+    this.pluginManager = new PluginManager(this.completionEngine, () => this.mainWindow);
+
+    this.setupSessionEvents();
+    this.registerIpcHandlers();
+    this.registerHistoryIpcHandlers();
+    this.registerPluginIpcHandlers();
+
+    this.setMainWindow(this.createMainWindow());
+    await this.loadPlugins();
+    this.performanceMonitor.recordStartup();
   }
 
-  // 窗口准备好后显示
-  window.once('ready-to-show', () => {
-    window.show();
-    window.focus();
-  });
+  getMainWindow(): BrowserWindow | null {
+    return this.mainWindow;
+  }
 
-  // 处理外部链接
-  window.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
-    return { action: 'deny' };
-  });
+  createWindowIfNeeded(): void {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      this.setMainWindow(this.createMainWindow());
+    }
+  }
 
-  return window;
-}
+  focusWindow(): void {
+    if (this.mainWindow) {
+      if (this.mainWindow.isMinimized()) this.mainWindow.restore();
+      this.mainWindow.focus();
+    }
+  }
 
-/**
- * 注册 IPC 处理器
- */
-function registerIpcHandlers(): void {
-  // 创建会话
-  ipcMain.handle(IPC_CHANNELS.SESSION_CREATE, async (_event, options: PtyOptions) => {
-    if (!sessionManager) throw new Error('SessionManager not initialized');
-    return sessionManager.createSession(options);
-  });
+  handleSecondInstance(commandLine: string[]): void {
+    this.urlSchemeManager.handleSecondInstance(commandLine);
+    this.focusWindow();
+  }
 
-  // 关闭会话
-  ipcMain.handle(IPC_CHANNELS.SESSION_CLOSE, async (_event, sessionId: string) => {
-    if (!sessionManager) throw new Error('SessionManager not initialized');
-    sessionManager.closeSession(sessionId);
-  });
+  shutdown(): void {
+    this.sessionManager?.closeAll();
+  }
 
-  // 获取会话列表
-  ipcMain.handle(IPC_CHANNELS.SESSION_LIST, async () => {
-    if (!sessionManager) throw new Error('SessionManager not initialized');
-    return sessionManager.getSessions();
-  });
+  private createMainWindow(): BrowserWindow {
+    const config = this.configManager.getConfig();
 
-  // 写入 PTY 数据
-  ipcMain.handle(
-    IPC_CHANNELS.PTY_WRITE,
-    async (_event, sessionId: string, data: string) => {
-      if (!sessionManager) throw new Error('SessionManager not initialized');
-      sessionManager.writeToSession(sessionId, data);
-    },
-  );
+    const window = new BrowserWindow({
+      width: 1200,
+      height: 800,
+      minWidth: 800,
+      minHeight: 600,
+      title: 'Terminal',
+      titleBarStyle: 'hiddenInset',
+      backgroundColor: config.colors.background || '#1e1e2e',
+      webPreferences: {
+        preload: join(__dirname, 'preload.js'),
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: false,
+        // sandbox 保持 false：
+        // 1. preload 脚本 require 本地模块（如 shared/constants），
+        //    Electron sandbox 模式下 preload 只能 require('electron')
+        // 2. loadFile 使用 file:// 协议，sandbox 下 Chromium
+        //    禁止 file:// 加载 <script type="module">（Vite 产物）
+        // 3. contextIsolation + nodeIntegration: false 已提供足够隔离
+      },
+      show: false,
+    });
 
-  // 调整 PTY 大小
-  ipcMain.handle(
-    IPC_CHANNELS.PTY_RESIZE,
-    async (_event, sessionId: string, options: PtyResizeOptions) => {
-      if (!sessionManager) throw new Error('SessionManager not initialized');
-      sessionManager.resizeSession(sessionId, options.cols, options.rows);
-    },
-  );
-
-  // 获取配置
-  ipcMain.handle(IPC_CHANNELS.CONFIG_GET, async (_event, key?: string) => {
-    if (!configManager) throw new Error('ConfigManager not initialized');
-    if (key) return configManager.get(key);
-    return configManager.getConfig();
-  });
-
-  // 设置配置
-  ipcMain.handle(
-    IPC_CHANNELS.CONFIG_SET,
-    async (_event, key: string, value: unknown) => {
-      if (!configManager) throw new Error('ConfigManager not initialized');
-      configManager.set(key, value);
-    },
-  );
-
-  // 重置配置
-  ipcMain.handle(IPC_CHANNELS.CONFIG_RESET, async () => {
-    if (!configManager) throw new Error('ConfigManager not initialized');
-    configManager.reset();
-  });
-
-  // 获取补全建议
-  ipcMain.handle(
-    IPC_CHANNELS.COMPLETION_GET,
-    async (_event, input: string, cursorPosition: number, cwd: string, shell: string) => {
-      if (!completionEngine) throw new Error('CompletionEngine not initialized');
-      return completionEngine.getCompletions(input, cursorPosition, cwd, shell);
-    },
-  );
-
-  // 窗口操作
-  ipcMain.on(IPC_CHANNELS.WINDOW_MINIMIZE, () => mainWindow?.minimize());
-  ipcMain.on(IPC_CHANNELS.WINDOW_MAXIMIZE, () => {
-    if (mainWindow?.isMaximized()) {
-      mainWindow.unmaximize();
+    if (process.env.NODE_ENV === 'development') {
+      window.loadURL('http://localhost:5173');
+      window.webContents.openDevTools();
     } else {
-      mainWindow?.maximize();
+      window.loadFile(join(__dirname, '../../renderer/index.html'));
     }
-  });
-  ipcMain.on(IPC_CHANNELS.WINDOW_CLOSE, () => mainWindow?.close());
-}
 
-/**
- * 注册插件相关的 IPC 处理器
- */
-function registerPluginIpcHandlers(): void {
-  // 获取已加载插件列表
-  ipcMain.handle('plugin:list', async () => {
-    if (!pluginManager) throw new Error('PluginManager not initialized');
-    return pluginManager.getLoadedPlugins();
-  });
+    window.once('ready-to-show', () => {
+      window.show();
+      window.focus();
+    });
 
-  // 激活插件
-  ipcMain.handle('plugin:activate', async (_event, pluginId: string) => {
-    if (!pluginManager) throw new Error('PluginManager not initialized');
-    return pluginManager.activatePlugin(pluginId);
-  });
+    window.webContents.setWindowOpenHandler(({ url }) => {
+      shell.openExternal(url);
+      return { action: 'deny' };
+    });
 
-  // 停用插件
-  ipcMain.handle('plugin:deactivate', async (_event, pluginId: string) => {
-    if (!pluginManager) throw new Error('PluginManager not initialized');
-    return pluginManager.deactivatePlugin(pluginId);
-  });
-
-  // 执行插件命令
-  ipcMain.handle('plugin:executeCommand', async (_event, command: string, ...args: unknown[]) => {
-    if (!pluginManager) throw new Error('PluginManager not initialized');
-    const allCommands = pluginManager.getAllCommands();
-    const handler = allCommands.get(command);
-    if (!handler) throw new Error(`Command not found: ${command}`);
-    return handler(...args);
-  });
-
-  // Shell Hook 安装
-  ipcMain.handle('shell-hook:install', async () => {
-    if (!shellHookManager) throw new Error('ShellHookManager not initialized');
-    shellHookManager.install();
-    return { success: true, scriptPath: shellHookManager.getInitScriptPath() };
-  });
-
-  // Shell Hook 卸载
-  ipcMain.handle('shell-hook:uninstall', async () => {
-    if (!shellHookManager) throw new Error('ShellHookManager not initialized');
-    shellHookManager.uninstall();
-    return { success: true };
-  });
-
-  // 获取 Shell Hook 状态
-  ipcMain.handle('shell-hook:status', async () => {
-    if (!shellHookManager) throw new Error('ShellHookManager not initialized');
-    return {
-      installed: true,
-      scriptPath: shellHookManager.getInitScriptPath(),
-      hookDir: shellHookManager.getHookDir(),
-    };
-  });
-
-  // 获取性能指标
-  ipcMain.handle('performance:metrics', async () => {
-    if (!performanceMonitor) throw new Error('PerformanceMonitor not initialized');
-    return performanceMonitor.getMetrics();
-  });
-
-  // 获取优化建议
-  ipcMain.handle('performance:suggestions', async () => {
-    if (!performanceMonitor) throw new Error('PerformanceMonitor not initialized');
-    return performanceMonitor.checkOptimizationNeeded();
-  });
-}
-
-/**
- * 应用初始化
- */
-async function initialize(): Promise<void> {
-  // 初始化性能监控器
-  performanceMonitor = new PerformanceMonitor();
-
-  // 初始化配置管理器
-  configManager = new ConfigManager();
-
-  // 初始化历史记录管理器
-  historyManager = new HistoryManager();
-
-  // 初始化 Shell Hook 管理器
-  shellHookManager = new ShellHookManager();
-
-  // 初始化 URL Scheme 管理器
-  urlSchemeManager = new URLSchemeManager();
-  urlSchemeManager.register();
-
-  // 初始化会话管理器
-  sessionManager = new SessionManager();
-
-  // 初始化补全引擎
-  completionEngine = new CompletionEngine();
-
-  // 初始化插件管理器
-  pluginManager = new PluginManager(completionEngine);
-
-  // 加载并激活插件
-  try {
-    await pluginManager.loadAllPlugins();
-    const plugins = pluginManager.getLoadedPlugins();
-    for (const plugin of plugins) {
-      await pluginManager.activatePlugin(plugin.id);
-    }
-    console.log(`Loaded ${plugins.length} plugins`);
-  } catch (error) {
-    console.error('Failed to load plugins:', error);
+    return window;
   }
 
-  // 监听会话事件并转发到渲染进程
-  sessionManager.on('data', (sessionId: string, data: string) => {
-    mainWindow?.webContents.send(IPC_CHANNELS.PTY_DATA, { sessionId, data });
-  });
+  private setMainWindow(window: BrowserWindow): void {
+    this.mainWindow = window;
+    this.urlSchemeManager.setMainWindow(window);
 
-  sessionManager.on('exit', (sessionId: string, exitCode: number, signal: number) => {
-    mainWindow?.webContents.send(IPC_CHANNELS.PTY_EXIT, { sessionId, exitCode, signal });
-  });
+    window.on('closed', () => {
+      if (this.mainWindow === window) {
+        this.mainWindow = null;
+        this.urlSchemeManager.setMainWindow(null);
+      }
+    });
+  }
 
-  // 注册 IPC 处理器
-  registerIpcHandlers();
-  registerPluginIpcHandlers();
+  private assertTrustedSender(event: IpcMainInvokeEvent | IpcMainEvent): void {
+    const url = event.senderFrame?.url || event.sender.getURL();
+    const isDevRenderer =
+      process.env.NODE_ENV === 'development' && url.startsWith('http://localhost:5173/');
+    const isFileRenderer = url.startsWith('file://') && url.endsWith('/renderer/index.html');
 
-  // 创建主窗口
-  mainWindow = createMainWindow();
+    if (!isDevRenderer && !isFileRenderer) {
+      throw new Error(`Rejected IPC from untrusted sender: ${url}`);
+    }
+  }
 
-  // 设置 URL Scheme 管理器的窗口引用
-  urlSchemeManager?.setMainWindow(mainWindow);
+  private validateConfigValue(value: unknown): void {
+    let serialized: string | undefined;
+    try {
+      serialized = JSON.stringify(value);
+    } catch {
+      throw new Error('Config value must be JSON serializable');
+    }
 
-  // 记录启动完成
-  performanceMonitor?.recordStartup();
+    if (serialized && serialized.length > 100_000) {
+      throw new Error('Config value is too large');
+    }
+  }
 
-  // 窗口关闭事件
-  mainWindow.on('closed', () => {
-    mainWindow = null;
-  });
+  private async loadPlugins(): Promise<void> {
+    try {
+      await this.pluginManager.loadAllPlugins();
+      const plugins = this.pluginManager.getLoadedPlugins();
+      for (const plugin of plugins) {
+        await this.pluginManager.activatePlugin(plugin.id);
+      }
+      console.log(`Loaded ${plugins.length} plugins`);
+    } catch (error) {
+      console.error('Failed to load plugins:', error);
+    }
+  }
+
+  private setupSessionEvents(): void {
+    this.sessionManager.on('data', (sessionId: string, data: string) => {
+      this.mainWindow?.webContents.send(IPC_CHANNELS.PTY_DATA, { sessionId, data });
+    });
+
+    this.sessionManager.on('exit', (sessionId: string, exitCode: number, signal: number) => {
+      this.mainWindow?.webContents.send(IPC_CHANNELS.PTY_EXIT, { sessionId, exitCode, signal });
+    });
+
+    this.sessionManager.on('error', (_sessionId: string, error: Error) => {
+      console.error('Session error:', error.message);
+    });
+  }
+
+  private registerIpcHandlers(): void {
+    ipcMain.handle(IPC_CHANNELS.SESSION_CREATE, async (event, options: unknown = {}) => {
+      this.assertTrustedSender(event);
+      return this.sessionManager.createSession(PtyCreateSchema.parse(options) as PtyOptions);
+    });
+
+    ipcMain.handle(IPC_CHANNELS.SESSION_CLOSE, async (event, sessionId: string) => {
+      this.assertTrustedSender(event);
+      SessionIdSchema.parse(sessionId);
+      this.sessionManager.closeSession(sessionId);
+    });
+
+    ipcMain.handle(IPC_CHANNELS.SESSION_LIST, async (event) => {
+      this.assertTrustedSender(event);
+      return this.sessionManager.getSessions();
+    });
+
+    ipcMain.handle(
+      IPC_CHANNELS.PTY_WRITE,
+      async (event, sessionId: string, data: string) => {
+        this.assertTrustedSender(event);
+        SessionIdSchema.parse(sessionId);
+        PtyWriteDataSchema.parse(data);
+        this.sessionManager.writeToSession(sessionId, data);
+      },
+    );
+
+    ipcMain.handle(
+      IPC_CHANNELS.PTY_RESIZE,
+      async (event, sessionId: string, options: PtyResizeOptions) => {
+        this.assertTrustedSender(event);
+        SessionIdSchema.parse(sessionId);
+        PtyResizeSchema.parse(options);
+        this.sessionManager.resizeSession(sessionId, options.cols, options.rows);
+      },
+    );
+
+    ipcMain.handle(IPC_CHANNELS.CONFIG_GET, async (event, key?: string) => {
+      this.assertTrustedSender(event);
+      if (key) return this.configManager.get(ConfigKeySchema.parse(key));
+      return this.configManager.getConfig();
+    });
+
+    ipcMain.handle(
+      IPC_CHANNELS.CONFIG_SET,
+      async (event, key: string, value: unknown) => {
+        this.assertTrustedSender(event);
+        this.validateConfigValue(value);
+        this.configManager.set(ConfigKeySchema.parse(key), value);
+      },
+    );
+
+    ipcMain.handle(IPC_CHANNELS.CONFIG_RESET, async (event) => {
+      this.assertTrustedSender(event);
+      this.configManager.reset();
+    });
+
+    ipcMain.handle(
+      IPC_CHANNELS.COMPLETION_GET,
+      async (event, input: string, cursorPosition: number, cwd: string, shell: string) => {
+        this.assertTrustedSender(event);
+        z.string().parse(cwd);
+        z.string().parse(shell);
+        z.number().int().min(0).parse(cursorPosition);
+        return this.completionEngine.getCompletions(input, cursorPosition, cwd, shell);
+      },
+    );
+
+    ipcMain.on(IPC_CHANNELS.WINDOW_MINIMIZE, (event) => {
+      this.assertTrustedSender(event);
+      this.mainWindow?.minimize();
+    });
+    ipcMain.on(IPC_CHANNELS.WINDOW_MAXIMIZE, (event) => {
+      this.assertTrustedSender(event);
+      if (this.mainWindow?.isMaximized()) {
+        this.mainWindow.unmaximize();
+      } else {
+        this.mainWindow?.maximize();
+      }
+    });
+    ipcMain.on(IPC_CHANNELS.WINDOW_CLOSE, (event) => {
+      this.assertTrustedSender(event);
+      this.mainWindow?.close();
+    });
+  }
+
+  private registerPluginIpcHandlers(): void {
+    ipcMain.handle('plugin:list', async (event) => {
+      this.assertTrustedSender(event);
+      return this.pluginManager.getLoadedPlugins();
+    });
+
+    ipcMain.handle('plugin:activate', async (event, pluginId: string) => {
+      this.assertTrustedSender(event);
+      SessionIdSchema.parse(pluginId);
+      return this.pluginManager.activatePlugin(pluginId);
+    });
+
+    ipcMain.handle('plugin:deactivate', async (event, pluginId: string) => {
+      this.assertTrustedSender(event);
+      SessionIdSchema.parse(pluginId);
+      return this.pluginManager.deactivatePlugin(pluginId);
+    });
+
+    ipcMain.handle('plugin:executeCommand', async (event, command: string, ...args: unknown[]) => {
+      this.assertTrustedSender(event);
+      PluginCommandSchema.parse(command);
+      const allCommands = this.pluginManager.getAllCommands();
+      const handler = allCommands.get(command);
+      if (!handler) throw new Error(`Command not found: ${command}`);
+      return handler(...args);
+    });
+
+    ipcMain.handle('shell-hook:install', async (event) => {
+      this.assertTrustedSender(event);
+      this.shellHookManager.install();
+      return { success: true, scriptPath: this.shellHookManager.getInitScriptPath() };
+    });
+
+    ipcMain.handle('shell-hook:uninstall', async (event) => {
+      this.assertTrustedSender(event);
+      this.shellHookManager.uninstall();
+      return { success: true };
+    });
+
+    ipcMain.handle('shell-hook:status', async (event) => {
+      this.assertTrustedSender(event);
+      return {
+        installed: true,
+        scriptPath: this.shellHookManager.getInitScriptPath(),
+        hookDir: this.shellHookManager.getHookDir(),
+      };
+    });
+
+    ipcMain.handle('performance:metrics', async (event) => {
+      this.assertTrustedSender(event);
+      return this.performanceMonitor.getMetrics();
+    });
+
+    ipcMain.handle('performance:suggestions', async (event) => {
+      this.assertTrustedSender(event);
+      return this.performanceMonitor.checkOptimizationNeeded();
+    });
+  }
+
+  private serializeHistoryEntry(entry: ReturnType<HistoryManager['query']>[number]) {
+    return {
+      ...entry,
+      createdAt: entry.createdAt.toISOString(),
+    };
+  }
+
+  private registerHistoryIpcHandlers(): void {
+    ipcMain.handle(IPC_CHANNELS.HISTORY_RECORD, async (event, entry: unknown) => {
+      this.assertTrustedSender(event);
+      this.historyManager.record(HistoryRecordSchema.parse(entry));
+    });
+
+    ipcMain.handle(IPC_CHANNELS.HISTORY_SEARCH, async (event, options: unknown = {}) => {
+      this.assertTrustedSender(event);
+      const parsed = HistorySearchSchema.parse(options);
+      const entries = parsed.query.trim()
+        ? this.historyManager.search(parsed.query.trim(), parsed.limit)
+        : this.historyManager.query({
+            limit: parsed.limit,
+            directory: parsed.directory,
+            shellType: parsed.shellType,
+            orderBy: parsed.orderBy,
+          });
+
+      return entries.map((entry) => this.serializeHistoryEntry(entry));
+    });
+
+    ipcMain.handle(IPC_CHANNELS.HISTORY_RECENT, async (event, options: unknown = {}) => {
+      this.assertTrustedSender(event);
+      const { limit } = HistoryRecentSchema.parse(options);
+      return this.historyManager
+        .query({ limit, orderBy: 'recent' })
+        .map((entry) => this.serializeHistoryEntry(entry));
+    });
+
+    ipcMain.handle(IPC_CHANNELS.HISTORY_CLEAR, async (event) => {
+      this.assertTrustedSender(event);
+      this.historyManager.clearAll();
+    });
+
+    ipcMain.handle(IPC_CHANNELS.HISTORY_DELETE, async (event, options: unknown) => {
+      this.assertTrustedSender(event);
+      const parsed = HistoryDeleteSchema.parse(options);
+      if (parsed.id !== undefined) {
+        this.historyManager.deleteById(parsed.id);
+      } else if (parsed.command) {
+        this.historyManager.deleteByCommand(parsed.command);
+      }
+    });
+  }
 }
 
 /**
  * 应用生命周期
  */
-
-// 单实例锁
-const gotTheLock = app.requestSingleInstanceLock();
+const isTest = process.env.NODE_ENV === 'test';
+const gotTheLock = isTest || app.requestSingleInstanceLock();
 
 if (!gotTheLock) {
-  app.quit();
+  app.exit(0);
 } else {
-  app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
+  const application = new Application();
+
+  app.on('second-instance', (_event, commandLine) => {
+    application.handleSecondInstance(commandLine);
   });
 
-  app.whenReady().then(initialize);
+  app.whenReady().then(() => application.initialize());
 
   app.on('window-all-closed', () => {
-    // 关闭所有 PTY 会话
-    sessionManager?.closeAll();
+    application.shutdown();
     if (process.platform !== 'darwin') {
       app.quit();
     }
   });
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      mainWindow = createMainWindow();
-    }
+    application.createWindowIfNeeded();
   });
 
   app.on('before-quit', () => {
-    // 关闭所有 PTY 会话
-    sessionManager?.closeAll();
+    application.shutdown();
   });
 }

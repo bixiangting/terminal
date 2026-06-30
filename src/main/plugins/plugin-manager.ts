@@ -4,9 +4,9 @@
  */
 
 import { EventEmitter } from 'events';
-import { app } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { join, dirname } from 'path';
-import { existsSync, readFileSync, readdirSync, statSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'fs';
 import {
   PluginManifest,
   PluginInstance,
@@ -41,9 +41,12 @@ export class PluginManager extends EventEmitter {
   private completionEngine: CompletionEngine | null;
   private isInitialized: boolean = false;
 
-  constructor(completionEngine?: CompletionEngine) {
+  constructor(
+    completionEngine?: CompletionEngine,
+    getParentWindow?: () => BrowserWindow | null,
+  ) {
     super();
-    this.permissionManager = new PermissionManager();
+    this.permissionManager = new PermissionManager(getParentWindow);
     this.completionEngine = completionEngine || null;
 
     // 设置插件目录
@@ -74,10 +77,13 @@ export class PluginManager extends EventEmitter {
    * 确保插件目录存在
    */
   private ensurePluginDirs(): void {
-    const { mkdirSync } = require('fs');
     for (const dir of this.pluginDirs) {
       if (!existsSync(dir)) {
-        mkdirSync(dir, { recursive: true });
+        try {
+          mkdirSync(dir, { recursive: true });
+        } catch {
+          // 在 asar 打包环境下 mkdir 会失败（只读），忽略即可
+        }
       }
     }
   }

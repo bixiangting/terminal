@@ -77,18 +77,25 @@ export class PtySession extends EventEmitter {
       this.kill();
     }
 
+    // 过滤掉 process.env 中的 undefined 值
+    const env: Record<string, string> = {};
+    for (const key of Object.keys(process.env)) {
+      const val = process.env[key];
+      if (val !== undefined && val !== null) {
+        env[key] = val;
+      }
+    }
+    env['TERM'] = 'xterm-256color';
+    env['TERM_PROGRAM'] = 'terminal';
+    env['TERM_PROGRAM_VERSION'] = '0.1.0';
+
     try {
       this.ptyProcess = pty.spawn(this._shell, [], {
         name: 'xterm-256color',
         cols: options?.cols || 80,
         rows: options?.rows || 24,
         cwd: this._cwd,
-        env: {
-          ...process.env,
-          TERM: 'xterm-256color',
-          TERM_PROGRAM: 'terminal',
-          TERM_PROGRAM_VERSION: '0.1.0',
-        } as Record<string, string>,
+        env,
       });
 
       this._isAlive = true;
@@ -103,9 +110,14 @@ export class PtySession extends EventEmitter {
         this._isAlive = false;
         this.emit('exit', exitCode, signal);
       });
+
+      // 监听 PTY 错误（防止 unhandled error）
+      (this.ptyProcess as unknown as EventEmitter).on('error', (err: Error) => {
+        this.emit('error', err);
+      });
     } catch (error) {
       this._isAlive = false;
-      this.emit('error', error);
+      this.emit('error', error as Error);
       throw error;
     }
   }

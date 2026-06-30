@@ -37,16 +37,12 @@ test.describe('Terminal Application', () => {
     await window.waitForTimeout(2000);
 
     // 输入一个简单的命令
-    await window.keyboard.type('echo "hello"');
+    await window.keyboard.type('echo terminal-e2e-ok');
     await window.keyboard.press('Enter');
 
-    // 等待输出
-    await window.waitForTimeout(1000);
-
-    // 检查终端是否有内容
-    const xterm = await window.waitForSelector('.xterm-rows', { timeout: 5000 });
-    const content = await xterm.textContent();
-    expect(content).toBeTruthy();
+    // 检查终端是否显示 PTY 返回的命令输出
+    const xterm = window.locator('.xterm-rows');
+    await expect(xterm).toContainText('terminal-e2e-ok', { timeout: 5000 });
   });
 
   test('should support tab completion', async ({ window }) => {
@@ -63,6 +59,8 @@ test.describe('Terminal Application', () => {
     // 等待补全面板或自动补全
     await window.waitForTimeout(500);
 
+    await expect(window.locator('.xterm-rows')).toContainText('ech', { timeout: 5000 });
+
     // 检查是否补全了命令
     await window.keyboard.press('Enter');
     await window.waitForTimeout(1000);
@@ -74,15 +72,14 @@ test.describe('Terminal Application', () => {
     await window.waitForTimeout(2000);
 
     // 获取初始标签数量
-    const initialTabs = await window.$$('.tab-item, [role="tab"]');
+    const tabs = window.getByRole('tab');
+    const initialTabs = await tabs.count();
 
     // 按 Ctrl+T 打开新标签
     await window.keyboard.press('Control+t');
-    await window.waitForTimeout(1000);
 
     // 检查标签数量是否增加
-    const newTabs = await window.$$('.tab-item, [role="tab"]');
-    expect(newTabs.length).toBeGreaterThanOrEqual(initialTabs.length);
+    await expect(tabs).toHaveCount(initialTabs + 1);
   });
 
   test('should close tab with Ctrl+W', async ({ window }) => {
@@ -92,18 +89,16 @@ test.describe('Terminal Application', () => {
 
     // 先打开一个新标签
     await window.keyboard.press('Control+t');
-    await window.waitForTimeout(1000);
 
     // 获取标签数量
-    const tabsBefore = await window.$$('.tab-item, [role="tab"]');
+    const tabs = window.getByRole('tab');
+    const tabsBefore = await tabs.count();
 
     // 关闭当前标签
     await window.keyboard.press('Control+w');
-    await window.waitForTimeout(1000);
 
     // 检查标签数量是否减少
-    const tabsAfter = await window.$$('.tab-item, [role="tab"]');
-    expect(tabsAfter.length).toBeLessThan(tabsBefore.length);
+    await expect(tabs).toHaveCount(tabsBefore - 1);
   });
 
   test('should display completion panel on Ctrl+Space', async ({ window }) => {
@@ -118,9 +113,13 @@ test.describe('Terminal Application', () => {
     await window.keyboard.press('Control+ ');
     await window.waitForTimeout(500);
 
-    // 检查补全面板是否出现
-    const completionPanel = await window.$('.completion-panel, [class*="completion"]');
-    // 注意：补全面板可能不会在所有情况下出现
+    // 补全面板可能因当前上下文无候选项不显示，但终端输入不能被破坏。
+    await expect(window.locator('.xterm-rows')).toContainText('git', { timeout: 5000 });
+
+    const completionPanel = window.locator('.completion-panel');
+    if (await completionPanel.isVisible()) {
+      await expect(completionPanel.locator('.completion-item').first()).toBeVisible();
+    }
   });
 
   test('should open history search with Ctrl+R', async ({ window }) => {
@@ -128,12 +127,20 @@ test.describe('Terminal Application', () => {
     await window.waitForSelector('.xterm', { timeout: 10000 });
     await window.waitForTimeout(2000);
 
+    const command = 'echo terminal-history-e2e';
+    await window.keyboard.type(command);
+    await window.keyboard.press('Enter');
+    await expect(window.locator('.xterm-rows')).toContainText('terminal-history-e2e', {
+      timeout: 5000,
+    });
+
     // 按 Ctrl+R 打开历史搜索
     await window.keyboard.press('Control+r');
-    await window.waitForTimeout(500);
 
-    // 检查历史搜索面板是否出现
-    const historyPanel = await window.$('.history-search-panel, [class*="history"]');
-    // 注意：历史搜索面板可能需要一些时间加载
+    await expect(window.locator('.history-search-panel')).toBeVisible({ timeout: 5000 });
+    await window.locator('.history-search-input').fill('terminal-history-e2e');
+    await expect(
+      window.locator('.history-item-command').filter({ hasText: command }).first(),
+    ).toBeVisible({ timeout: 5000 });
   });
 });

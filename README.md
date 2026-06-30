@@ -1,118 +1,39 @@
-# Terminal - 智能命令行终端
+# Terminal
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.3-blue.svg)](https://www.typescriptlang.org/)
-[![Electron](https://img.shields.io/badge/Electron-28-brightgreen.svg)](https://www.electronjs.org/)
-[![Vue](https://img.shields.io/badge/Vue-3.4-brightgreen.svg)](https://vuejs.org/)
+Terminal 是一个基于 Electron、Vue 3 和 xterm.js 的桌面终端原型。当前版本重点验证真实 PTY 终端、多标签、上下文补全、历史搜索、插件加载和本地配置能力。
 
-**Terminal** 是一个智能命令行终端应用，旨在为开发者提供更高效、更智能的终端体验。
+> 项目仍处于早期开发阶段。文档按当前代码可用能力编写，设计方案和需求文档中的部分功能仍是后续规划。
 
-## 核心特性
+## 当前能力
 
-- **完整终端能力**：基于 PTY 的真实 Shell 代理，完全兼容 bash/zsh/fish
-- **智能命令补全**：实时命令提示、Tab 补全、上下文感知
-- **历史命令搜索**：智能历史记录，支持模糊搜索和快捷访问
-- **插件系统**：可扩展的插件架构，支持自定义补全规则
-- **跨平台支持**：支持 macOS、Windows、Linux
+- 真实 Shell 会话：通过 `node-pty` 启动系统 shell，并由 xterm.js 渲染终端。
+- 多标签：支持新建、切换、关闭多个终端会话。
+- 智能补全：支持命令、路径、Git、npm/yarn/pnpm scripts、Make target、Docker 子命令补全。
+- 历史搜索：本地 SQLite 记录命令，`Ctrl+R` 打开搜索面板。
+- Shell Hook：可安装初始化脚本，同步当前目录、命令开始/结束、退出码和耗时。
+- 插件系统：启动时扫描插件目录，加载插件命令和补全 Provider，并带权限确认。
+- 配置管理：配置保存在 `~/.terminal/config.json`，支持默认主题、字体、快捷键等配置项。
+- URL Scheme：注册 `terminal://` 协议并把解析后的 URL 发送给渲染进程。
 
 ## 技术栈
 
-| 层级 | 技术 |
-|------|------|
-| 主语言 | TypeScript |
-| 桌面框架 | Electron |
-| 前端框架 | Vue 3 |
-| 构建工具 | Vite |
-| 终端渲染 | xterm.js |
-| PTY | node-pty |
-| 状态管理 | Pinia |
-| 数据库 | SQLite |
-
-## 项目结构
-
-```
-terminal/
-├── .github/                    # GitHub 配置
-├── build/                      # 构建资源
-├── docs/                       # 项目文档
-├── resources/                  # 应用资源
-├── src/
-│   ├── main/                   # Electron 主进程
-│   │   ├── core/               # 核心模块
-│   │   │   ├── completion/     # 补全引擎
-│   │   │   │   ├── command-parser.ts    # 命令解析器
-│   │   │   │   ├── completion-engine.ts # 补全引擎核心
-│   │   │   │   ├── context-detector.ts  # 上下文检测器
-│   │   │   │   └── index.ts             # 模块导出
-│   │   │   ├── config/         # 配置管理
-│   │   │   │   └── config-manager.ts
-│   │   │   ├── input/          # 输入处理
-│   │   │   │   └── input-state-machine.ts # 输入状态机
-│   │   │   ├── pty/            # PTY 会话管理
-│   │   │   │   ├── pty-session.ts       # PTY 会话封装
-│   │   │   │   └── session-manager.ts   # 会话管理器
-│   │   │   └── shell/          # Shell 相关
-│   │   │       └── shell-hook.ts        # Shell Hook 注入
-│   │   ├── plugins/            # 插件系统
-│   │   ├── utils/              # 工具函数
-│   │   │   └── logger.ts               # 日志工具
-│   │   ├── index.ts            # 主进程入口
-│   │   └── preload.ts          # Preload 脚本
-│   ├── renderer/               # 渲染进程 (Vue 3)
-│   │   ├── components/         # Vue 组件
-│   │   │   ├── terminal/       # 终端组件
-│   │   │   │   └── TerminalView.vue     # xterm.js 终端视图
-│   │   │   ├── completion/     # 补全面板
-│   │   │   │   └── CompletionPanel.vue  # 补全建议面板
-│   │   │   ├── tabs/           # 标签页
-│   │   │   └── settings/       # 设置
-│   │   ├── composables/        # 组合式函数
-│   │   │   ├── useCompletion.ts         # 补全逻辑
-│   │   │   └── useTerminal.ts           # 终端逻辑
-│   │   ├── stores/             # Pinia 状态
-│   │   │   └── terminal.ts              # 终端状态管理
-│   │   ├── styles/             # 样式文件
-│   │   │   └── global.css               # 全局样式
-│   │   ├── assets/             # 静态资源
-│   │   ├── App.vue             # 根组件
-│   │   ├── env.d.ts            # 类型声明
-│   │   ├── index.html          # HTML 入口
-│   │   └── main.ts             # 渲染进程入口
-│   └── shared/                 # 共享模块
-│       ├── types/              # 类型定义
-│       │   └── index.ts                 # 共享类型
-│       ├── constants/          # 常量定义
-│       │   └── index.ts                 # 共享常量
-│       └── utils/              # 工具函数
-│           └── index.ts                 # 共享工具
-├── tests/                      # 测试文件
-│   ├── unit/                   # 单元测试
-│   │   ├── shared/                     # 共享模块测试
-│   │   │   └── utils.test.ts
-│   │   └── main/                       # 主进程测试
-│   │       └── completion/
-│   │           └── command-parser.test.ts
-│   ├── integration/            # 集成测试
-│   └── e2e/                    # E2E 测试
-├── .editorconfig               # 编辑器配置
-├── .eslintrc.cjs               # ESLint 配置
-├── .gitignore                  # Git 忽略规则
-├── .prettierrc.json            # Prettier 配置
-├── electron-builder.config.ts  # Electron Builder 配置
-├── package.json                # 包配置
-├── tsconfig.json               # TypeScript 配置
-├── tsconfig.main.json          # 主进程 TS 配置
-├── tsconfig.node.json          # Node TS 配置
-├── vite.config.ts              # Vite 配置
-└── vitest.config.ts            # Vitest 配置
-```
+| 模块 | 技术 |
+| --- | --- |
+| 桌面壳 | Electron 28 |
+| UI | Vue 3, Pinia |
+| 终端 | xterm.js, node-pty |
+| 主进程 | TypeScript, Zod |
+| 存储 | better-sqlite3, JSON 配置 |
+| 构建 | Vite, electron-builder |
+| 测试 | Vitest, Playwright |
 
 ## 快速开始
 
 ### 环境要求
 
-- Node.js >= 18.0.0
-- npm >= 9.0.0
+- Node.js >= 18
+- npm >= 9
+- macOS/Linux/Windows 中可用的系统 shell
 
 ### 安装依赖
 
@@ -120,126 +41,102 @@ terminal/
 npm install
 ```
 
-### 开发模式
+### 开发运行
+
+开发模式需要两个终端窗口。
+
+先启动 Vite：
 
 ```bash
-# 启动 Vite 开发服务器
 npm run dev
+```
 
-# 启动 Electron（需要先启动 Vite）
+另一个窗口启动 Electron：
+
+```bash
 npm run dev:electron
 ```
 
 ### 构建
 
 ```bash
-# 构建主进程和渲染进程
 npm run build
+```
 
-# 打包为可执行文件
+打包安装包：
+
+```bash
 npm run package
 ```
 
-### 测试
+## 常用脚本
 
-```bash
-# 运行单元测试
-npm run test:unit
+| 命令 | 说明 |
+| --- | --- |
+| `npm run build` | 构建主进程和渲染进程 |
+| `npm run build:main` | 只编译 Electron 主进程 |
+| `npm run build:renderer` | 只构建 Vue 渲染进程 |
+| `npm run test:unit` | 运行单元测试 |
+| `npm run test:e2e` | 运行 Playwright E2E |
+| `npm run lint` | ESLint 检查 |
+| `npm run typecheck` | Vue/TypeScript 类型检查 |
 
-# 运行 E2E 测试
-npm run test:e2e
+## 项目结构
 
-# 生成测试覆盖率报告
-npm run test:coverage
+```text
+src/
+├── main/
+│   ├── core/
+│   │   ├── completion/     # 命令解析、上下文检测、补全引擎
+│   │   ├── config/         # JSON 配置管理
+│   │   ├── history/        # SQLite 命令历史
+│   │   ├── pty/            # PTY 会话封装和会话管理
+│   │   ├── shell/          # Shell Hook 安装脚本
+│   │   ├── performance.ts  # 性能指标
+│   │   └── url-scheme.ts   # terminal:// 协议处理
+│   ├── plugins/            # 插件加载、权限、插件 API、示例插件
+│   ├── index.ts            # Electron 应用入口和 IPC
+│   └── preload.ts          # 安全暴露给渲染进程的 API
+├── renderer/
+│   ├── components/         # 标题栏、标签栏、终端、补全和历史搜索 UI
+│   ├── composables/        # 终端和补全组合逻辑
+│   ├── stores/             # Pinia 终端会话状态
+│   └── styles/             # 全局样式
+└── shared/
+    ├── constants/          # IPC、默认配置、历史/补全常量
+    ├── types/              # 共享类型
+    └── utils/              # 通用工具
 ```
 
-### 代码规范
+## 本地数据
 
-```bash
-# 检查代码规范
-npm run lint
+应用默认使用 `~/.terminal/` 保存本地数据：
 
-# 自动修复
-npm run lint:fix
+| 路径 | 说明 |
+| --- | --- |
+| `~/.terminal/config.json` | 用户配置 |
+| `~/.terminal/history.db` | 命令历史数据库 |
+| `~/.terminal/shell/init.sh` | Shell Hook 初始化脚本 |
+| `~/.terminal/plugins/` | 用户插件目录 |
+| `~/.terminal/permission-grants.json` | 插件权限授权记录 |
+| `~/.terminal/audit-log.json` | 插件权限审计日志 |
 
-# 格式化代码
-npm run format
+## 文档
 
-# 类型检查
-npm run typecheck
-```
+- [用户使用手册](docs/用户使用手册.md)
+- [插件开发指南](docs/插件开发指南.md)
+- [文档索引](docs/README.md)
+- [需求文档](docs/智能终端应用需求文档.md)
+- [设计方案与实施计划](docs/智能终端应用设计方案与实施计划.md)
+- [代码 Review 记录](docs/code-review.md)
 
-## 开发计划
+## 已知限制
 
-### M0: 技术 PoC（2周）
-- [x] 项目工程结构搭建
-- [x] Electron + Vue 3 + TypeScript 集成
-- [x] PTY 会话管理
-- [x] xterm.js 终端渲染
-- [x] 输入状态机实现
-- [x] 命令解析器实现
-- [x] 上下文检测器实现
-- [x] 补全引擎核心实现
-- [x] 补全面板 UI 组件
-- [ ] 交互式程序验证（vim、less、top）
-- [ ] 控制序列测试（Ctrl+C、Ctrl+D、Ctrl+Z）
-- [ ] 中文输入法测试
+- `typecheck` 可能受当前 `vue-tsc` 与新版 TypeScript/Node 组合影响，需要依赖版本对齐后再作为稳定门禁。
+- Shell Hook 需要用户主动安装或手动 source，对未安装 Hook 的会话只能使用启发式历史记录。
+- 插件配置和存储 API 当前以内存实现为主，持久化能力仍需完善。
+- URL Scheme 已在主进程注册和分发，渲染进程业务处理仍需继续补齐。
 
-### M1: 终端基础（4周）
-- [x] 多标签页支持
-- [x] 主题和字体配置（基础）
-- [x] Shell Hook 集成
-- [x] 配置管理系统
-- [ ] 完整的主题系统
-- [ ] 键位绑定配置
+## License
 
-### M2: 补全系统（3周）
-- [x] 命令补全引擎
-- [x] 路径补全
-- [x] Git/Docker/npm 补全规则
-- [x] 补全面板 UI
-- [ ] 补全缓存优化
-- [ ] 自定义补全规则
-
-### M3: 智能联想（3周）
-- [ ] SQLite 历史记录
-- [ ] 智能排序算法
-- [ ] 上下文感知
-- [ ] Ctrl+R 历史搜索
-
-### M4: 插件系统（3周）
-- [ ] 插件架构
-- [ ] 插件 API
-- [ ] 权限管理
-- [ ] 示例插件
-
-### M5: 集成发布（2周）
-- [ ] macOS 打包
-- [ ] 自动更新
-- [ ] Finder 集成
-- [ ] URL Scheme
-
-### M6: 稳定化（2周）
-- [ ] E2E 测试
-- [ ] 性能优化
-- [ ] 兼容性测试
-- [ ] 文档完善
-
-## 贡献指南
-
-欢迎贡献代码、报告问题或提出建议！
-
-1. Fork 本仓库
-2. 创建特性分支 (`git checkout -b feature/amazing-feature`)
-3. 提交更改 (`git commit -m 'Add amazing feature'`)
-4. 推送到分支 (`git push origin feature/amazing-feature`)
-5. 创建 Pull Request
-
-## 许可证
-
-本项目采用 MIT 许可证 - 详见 [LICENSE](LICENSE) 文件
-
-## 联系方式
-
-- 项目主页：[GitHub](https://github.com/terminal/terminal)
-- 问题反馈：[Issues](https://github.com/terminal/terminal/issues)
+MIT

@@ -10,6 +10,7 @@ interface TerminalSession {
   id: string;
   name: string;
   shell: string;
+  cwd: string;
   ptyId: string | null;
   isActive: boolean;
   createdAt: number;
@@ -45,6 +46,7 @@ export const useTerminalStore = defineStore('terminal', () => {
       id,
       name: `终端 ${sessionCount + 1}`,
       shell: shell || 'default',
+      cwd: '/',
       ptyId: null,
       isActive: false,
       createdAt: Date.now(),
@@ -114,9 +116,20 @@ export const useTerminalStore = defineStore('terminal', () => {
 
       session.ptyId = result.id;
       session.shell = result.shell;
+      session.cwd = result.cwd;
     } catch (error) {
       console.error('Failed to create PTY session:', error);
       throw error;
+    }
+  }
+
+  /**
+   * 更新会话当前工作目录
+   */
+  function updateSessionCwd(id: string, cwd: string): void {
+    const session = sessions.value.find((s) => s.id === id);
+    if (session) {
+      session.cwd = cwd;
     }
   }
 
@@ -147,6 +160,7 @@ export const useTerminalStore = defineStore('terminal', () => {
     closeSession,
     setActiveSession,
     attachPty,
+    updateSessionCwd,
     closeAllSessions,
   };
 });

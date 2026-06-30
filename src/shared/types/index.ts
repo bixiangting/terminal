@@ -4,7 +4,7 @@
 
 // PTY 相关类型
 export interface PtyOptions {
-  shell: string;
+  shell?: string;
   args?: string[];
   cwd?: string;
   env?: Record<string, string>;
@@ -158,10 +158,10 @@ export interface WindowCloseMessage extends IPCMessage {
   type: 'window:close';
 }
 
-// 补全相关类型
+// 补全相关类型（基础定义，主进程 CompletionEngine 有更完整定义）
 export interface CompletionItem {
   label: string;
-  kind: CompletionItemKind;
+  kind: string;
   detail?: string;
   documentation?: string;
   insertText?: string;
@@ -169,62 +169,3 @@ export interface CompletionItem {
   filterText?: string;
   icon?: string;
 }
-
-export enum CompletionItemKind {
-  Command = 'command',
-  Option = 'option',
-  Argument = 'argument',
-  File = 'file',
-  Directory = 'directory',
-  History = 'history',
-  Plugin = 'plugin',
-}
-
-export interface CompletionContext {
-  input: string;
-  cursorPosition: number;
-  command: string;
-  subcommand?: string;
-  cwd: string;
-  shell: string;
-}
-
-// 插件相关类型
-export interface PluginManifest {
-  name: string;
-  version: string;
-  description: string;
-  author: string;
-  main: string;
-  activationEvents?: string[];
-  contributes?: {
-    commands?: PluginCommand[];
-    completions?: PluginCompletion[];
-    themes?: PluginTheme[];
-  };
-  permissions?: PluginPermission[];
-}
-
-export interface PluginCommand {
-  command: string;
-  title: string;
-  category?: string;
-}
-
-export interface PluginCompletion {
-  command: string;
-  file: string;
-}
-
-export interface PluginTheme {
-  name: string;
-  file: string;
-}
-
-export type PluginPermission =
-  | 'filesystem.read'
-  | 'filesystem.write'
-  | 'network'
-  | 'shell'
-  | 'environment'
-  | 'terminal.rawAccess';

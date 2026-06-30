@@ -33,7 +33,7 @@ export class SessionManager extends EventEmitter {
   /**
    * 创建新会话
    */
-  createSession(options: PtyOptions): { id: string; shell: string } {
+  createSession(options: PtyOptions): { id: string; shell: string; cwd: string } {
     const id = generateId();
     const session = new PtySession(id, options);
 
@@ -54,8 +54,8 @@ export class SessionManager extends EventEmitter {
 
     // 启动 PTY 进程
     session.spawn({
-      cols: 80,
-      rows: 24,
+      cols: options.cols,
+      rows: options.rows,
     });
 
     this.sessions.set(id, session);
@@ -64,6 +64,7 @@ export class SessionManager extends EventEmitter {
     return {
       id,
       shell: session.shell,
+      cwd: session.cwd,
     };
   }
 

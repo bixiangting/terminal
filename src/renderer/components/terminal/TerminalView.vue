@@ -4,7 +4,7 @@
  */
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue';
+import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -35,6 +35,99 @@ const {
 let terminal: Terminal | null = null;
 let fitAddon: FitAddon | null = null;
 let searchAddon: SearchAddon | null = null;
+let cleanupTerminal: (() => void) | null = null;
+let inputBuffer = '';
+let fallbackHistoryTimer: ReturnType<typeof setTimeout> | null = null;
+let currentCommand: {
+  command: string;
+  startedAt: number;
+  directory: string;
+  shellType: string;
+  sessionId: string;
+} | null = null;
+
+const terminalHookPattern = /\x1b]1337;TerminalHook=([^;\x07]+)((?:;[^\x07]*)?)\x07/g;
+
+const parseHookParams = (eventName: string, paramsText: string): Record<string, string> => {
+  if (eventName === 'command_start' && paramsText.startsWith(';cmd=')) {
+    return { cmd: paramsText.slice(';cmd='.length) };
+  }
+
+  if (eventName === 'cwd' && paramsText.startsWith(';path=')) {
+    return { path: paramsText.slice(';path='.length) };
+  }
+
+  if (eventName === 'command_end' && paramsText.startsWith(';exit_code=')) {
+    return { exit_code: paramsText.slice(';exit_code='.length) };
+  }
+
+  const params: Record<string, string> = {};
+  const separatorIndex = paramsText.indexOf('=');
+  if (separatorIndex === -1) return params;
+
+  const key = paramsText.slice(1, separatorIndex);
+  const value = paramsText.slice(separatorIndex + 1);
+  if (key) {
+    params[key] = value;
+  }
+
+  return params;
+};
+
+const handleTerminalHook = (eventName: string, params: Record<string, string>): void => {
+  const session = terminalStore.getSession(props.sessionId);
+  if (!session?.ptyId) return;
+
+  if (eventName === 'cwd' && params.path) {
+    terminalStore.updateSessionCwd(props.sessionId, params.path);
+    completion.updateContext(params.path, session.shell);
+    return;
+  }
+
+  if (eventName === 'command_start' && params.cmd) {
+    if (fallbackHistoryTimer) {
+      clearTimeout(fallbackHistoryTimer);
+      fallbackHistoryTimer = null;
+    }
+
+    currentCommand = {
+      command: params.cmd.trim(),
+      startedAt: Date.now(),
+      directory: session.cwd || '/',
+      shellType: session.shell,
+      sessionId: session.ptyId,
+    };
+    return;
+  }
+
+  if (eventName === 'command_end' && currentCommand) {
+    const exitCode = Number.parseInt(params.exit_code || '', 10);
+    const command = currentCommand.command;
+    const historyEntry = {
+      command,
+      directory: session.cwd || currentCommand.directory,
+      shellType: currentCommand.shellType,
+      sessionId: currentCommand.sessionId,
+      durationMs: Date.now() - currentCommand.startedAt,
+      ...(Number.isNaN(exitCode) ? {} : { exitCode }),
+    };
+    currentCommand = null;
+
+    if (command) {
+      window.electronAPI.history.record(historyEntry).catch((error) => {
+        console.error('Failed to record history:', error);
+      });
+    }
+  }
+};
+
+const consumeTerminalHooks = (data: string): string => data.replace(
+  terminalHookPattern,
+  (_match, eventName: string, paramsText: string) => {
+    handleTerminalHook(eventName, parseHookParams(eventName, paramsText));
+    return '';
+  },
+);
 
 // 终端主题
 const terminalTheme = {
@@ -152,69 +245,138 @@ const initTerminal = async () => {
 
   // 获取或创建 PTY 会话
   const session = terminalStore.getSession(props.sessionId);
-  if (!session) return;
+  if (!session) {
+    terminal.writeln('\x1b[31m[错误: 找不到会话]\x1b[0m');
+    return;
+  }
+
+  terminal.writeln('\x1b[1;36m  Terminal v0.1.0\x1b[0m');
+  terminal.write('\x1b[33m  正在连接...\x1b[0m');
 
   // 如果会话还没有 PTY，创建一个
   if (!session.ptyId) {
-    const cols = terminal.cols;
-    const rows = terminal.rows;
-    await terminalStore.attachPty(props.sessionId, cols, rows);
+    try {
+      const cols = terminal.cols;
+      const rows = terminal.rows;
+      await terminalStore.attachPty(props.sessionId, cols, rows);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      terminal.writeln(`\r\n\x1b[31m[终端启动失败: ${msg}]\x1b[0m\r\n`);
+      setTimeout(() => terminal?.focus(), 100);
+      return;
+    }
+  }
+
+  const getPtyId = () => terminalStore.getSession(props.sessionId)?.ptyId;
+
+  const attachedSession = terminalStore.getSession(props.sessionId);
+  if (attachedSession) {
+    completion.updateContext(attachedSession.cwd || '/', attachedSession.shell);
   }
 
   // 监听 PTY 数据
-  const unsubscribeData = window.electronAPI.pty.onData((sessionId, data) => {
-    if (sessionId === props.sessionId && terminal) {
-      terminal.write(data);
+  let firstDataReceived = false;
+  const unsubscribeData = window.electronAPI.pty.onData((sid, data) => {
+    if (sid === getPtyId() && terminal) {
+      const displayData = consumeTerminalHooks(data);
+      if (!firstDataReceived) {
+        firstDataReceived = true;
+        terminal.writeln('\x1b[1;32m✓ 终端已连接\x1b[0m');
+      }
+      if (displayData) {
+        terminal.write(displayData);
+      }
     }
   });
 
   // 监听 PTY 退出
-  const unsubscribeExit = window.electronAPI.pty.onExit((sessionId, exitCode) => {
-    if (sessionId === props.sessionId && terminal) {
-      terminal.write(`\r\n[进程退出，代码: ${exitCode}]\r\n`);
+  const unsubscribeExit = window.electronAPI.pty.onExit((sid, exitCode) => {
+    if (sid === getPtyId() && terminal) {
+      terminal.write(`\r\n\x1b[33m[进程退出，代码: ${exitCode}]\x1b[0m\r\n`);
     }
   });
 
   // 监听用户输入
   terminal.onData((data) => {
-    if (session.ptyId) {
-      window.electronAPI.pty.write(session.ptyId, data);
+    const s = terminalStore.getSession(props.sessionId);
+    if (s?.ptyId) {
+      window.electronAPI.pty.write(s.ptyId, data);
+    }
+
+    if (data === '\r') {
+      const command = inputBuffer.trim();
+      inputBuffer = '';
+      if (command && s?.ptyId) {
+        if (fallbackHistoryTimer) {
+          clearTimeout(fallbackHistoryTimer);
+        }
+
+        fallbackHistoryTimer = setTimeout(() => {
+          fallbackHistoryTimer = null;
+          if (currentCommand) return;
+
+          const latestSession = terminalStore.getSession(props.sessionId);
+          if (!latestSession?.ptyId) return;
+
+          window.electronAPI.history.record({
+            command,
+            directory: latestSession.cwd || '/',
+            shellType: latestSession.shell,
+            sessionId: latestSession.ptyId,
+          }).catch((error) => {
+            console.error('Failed to record history:', error);
+          });
+        }, 300);
+      }
+      return;
+    }
+
+    if (data === '\u007f') {
+      inputBuffer = inputBuffer.slice(0, -1);
+      return;
+    }
+
+    if (data === '\u0003' || data === '\u0004' || data === '\u001b') {
+      inputBuffer = '';
+      return;
+    }
+
+    if (data.length === 1 && data >= ' ') {
+      inputBuffer += data;
     }
   });
 
   // 监听键盘事件
   terminal.attachCustomKeyEventHandler((event) => {
-    // Ctrl+R 触发历史搜索
     if (event.ctrlKey && event.key === 'r' && event.type === 'keydown') {
       showHistorySearch();
       return false;
     }
-
-    // 先交给 useTerminal 处理
     const handled = handleKeydown(event);
-    if (handled) {
-      return false; // 阻止事件传播
-    }
-    return true; // 允许事件传播
+    if (handled) return false;
+    return true;
   });
 
   // 监听终端大小变化
   terminal.onResize(({ cols, rows }) => {
-    if (session.ptyId) {
-      window.electronAPI.pty.resize(session.ptyId, { cols, rows });
+    const s = terminalStore.getSession(props.sessionId);
+    if (s?.ptyId) {
+      window.electronAPI.pty.resize(s.ptyId, { cols, rows });
     }
   });
 
   // 监听窗口大小变化
   const resizeObserver = new ResizeObserver(() => {
-    if (fitAddon) {
-      fitAddon.fit();
-    }
+    fitAddon?.fit();
   });
   resizeObserver.observe(terminalRef.value);
 
-  // 清理函数
-  onBeforeUnmount(() => {
+  cleanupTerminal = () => {
+    if (fallbackHistoryTimer) {
+      clearTimeout(fallbackHistoryTimer);
+      fallbackHistoryTimer = null;
+    }
+    currentCommand = null;
     unsubscribeData();
     unsubscribeExit();
     resizeObserver.disconnect();
@@ -222,10 +384,11 @@ const initTerminal = async () => {
     terminal = null;
     fitAddon = null;
     searchAddon = null;
-  });
+    cleanupTerminal = null;
+  };
 
-  // 聚焦终端
-  terminal.focus();
+  // 聚焦终端（延迟确保 DOM 就绪）
+  setTimeout(() => terminal?.focus(), 100);
 };
 
 /**
@@ -256,6 +419,22 @@ defineExpose({
 onMounted(() => {
   initTerminal();
 });
+
+onBeforeUnmount(() => {
+  cleanupTerminal?.();
+});
+
+watch(
+  () => terminalStore.activeSessionId,
+  (activeSessionId) => {
+    if (activeSessionId === props.sessionId) {
+      setTimeout(() => {
+        fitAddon?.fit();
+        terminal?.focus();
+      }, 0);
+    }
+  },
+);
 </script>
 
 <template>

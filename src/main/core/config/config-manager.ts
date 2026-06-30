@@ -8,7 +8,7 @@ import { join } from 'path';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import type { AppConfig } from '../../../shared/types';
 import { DEFAULT_CONFIG } from '../../../shared/constants';
-import { deepMerge, safeJsonParse } from '../../../shared/utils';
+import { deepMerge, isUnsafeObjectKey, safeJsonParse } from '../../../shared/utils';
 
 /**
  * 配置管理器类
@@ -48,7 +48,7 @@ export class ConfigManager {
       if (existsSync(this.configPath)) {
         const content = readFileSync(this.configPath, 'utf-8');
         const savedConfig = safeJsonParse<Partial<AppConfig>>(content, {});
-        return deepMerge(DEFAULT_CONFIG as unknown as AppConfig, savedConfig);
+        return deepMerge(DEFAULT_CONFIG as unknown as Record<string, unknown>, savedConfig as Record<string, unknown>) as unknown as AppConfig;
       }
     } catch (error) {
       console.error('Failed to load config:', error);
@@ -83,7 +83,7 @@ export class ConfigManager {
 
     for (const k of keys) {
       if (value && typeof value === 'object' && k in value) {
-        value = (value as Record<string, unknown>)[k];
+        value = (value as unknown as Record<string, unknown>)[k];
       } else {
         return undefined;
       }
@@ -97,7 +97,11 @@ export class ConfigManager {
    */
   set(key: string, value: unknown): void {
     const keys = key.split('.');
-    let current: Record<string, unknown> = this.config as Record<string, unknown>;
+    if (keys.some(isUnsafeObjectKey)) {
+      throw new Error(`Invalid config key: ${key}`);
+    }
+
+    let current: Record<string, unknown> = this.config as unknown as Record<string, unknown>;
 
     for (let i = 0; i < keys.length - 1; i++) {
       const k = keys[i];

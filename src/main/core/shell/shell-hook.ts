@@ -38,9 +38,9 @@ export class ShellHookManager {
 # 此脚本由 Terminal 自动生成，请勿手动编辑
 
 # 设置 Terminal 环境变量
-export TERMianl_VERSION="0.1.0"
-export TERMianl_SESSION_ID="\${TERMianl_SESSION_ID:-$(date +%s)}"
-export TERMianl_INTEGRATED="true"
+export TERMINAL_VERSION="0.1.0"
+export TERMINAL_SESSION_ID="\${TERMINAL_SESSION_ID:-$(date +%s)}"
+export TERMINAL_INTEGRATED="true"
 
 # Shell Hook 函数
 __terminal_preexec() {
@@ -74,10 +74,10 @@ fi
 terminal() {
   case "$1" in
     "version")
-      echo "Terminal v$TERMianl_VERSION"
+      echo "Terminal v$TERMINAL_VERSION"
       ;;
     "session")
-      echo "Session ID: $TERMianl_SESSION_ID"
+      echo "Session ID: $TERMINAL_SESSION_ID"
       ;;
     "help")
       echo "Terminal - 智能命令行终端"
@@ -90,7 +90,7 @@ terminal() {
       echo "  help       显示帮助信息"
       ;;
     *)
-      echo "Terminal v$TERMIANL_VERSION"
+      echo "Terminal v$TERMINAL_VERSION"
       echo "输入 'terminal help' 查看帮助"
       ;;
   esac

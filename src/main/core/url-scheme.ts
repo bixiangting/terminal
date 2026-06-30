@@ -28,11 +28,11 @@ export class URLSchemeManager {
   /**
    * 设置主窗口引用
    */
-  setMainWindow(window: BrowserWindow): void {
+  setMainWindow(window: BrowserWindow | null): void {
     this.mainWindow = window;
 
     // 处理挂起的 URL
-    if (this.pendingURL) {
+    if (this.mainWindow && this.pendingURL) {
       this.handleURL(this.pendingURL);
       this.pendingURL = null;
     }
@@ -52,23 +52,20 @@ export class URLSchemeManager {
       event.preventDefault();
       this.handleURL(url);
     });
+  }
 
-    // Windows/Linux: 从命令行参数获取 URL
-    const gotTheLock = app.requestSingleInstanceLock();
-    if (gotTheLock) {
-      app.on('second-instance', (_event, commandLine) => {
-        // 从命令行参数中提取 URL
-        const url = commandLine.find((arg) => arg.startsWith('terminal://'));
-        if (url) {
-          this.handleURL(url);
-        }
+  /**
+   * 处理第二实例命令行参数中的 URL。
+   */
+  handleSecondInstance(commandLine: string[]): void {
+    const url = commandLine.find((arg) => arg.startsWith('terminal://'));
+    if (url) {
+      this.handleURL(url);
+    }
 
-        // 聚焦到主窗口
-        if (this.mainWindow) {
-          if (this.mainWindow.isMinimized()) this.mainWindow.restore();
-          this.mainWindow.focus();
-        }
-      });
+    if (this.mainWindow) {
+      if (this.mainWindow.isMinimized()) this.mainWindow.restore();
+      this.mainWindow.focus();
     }
   }
 

@@ -3,7 +3,7 @@
  * 负责插件权限声明、授权、审计
  */
 
-import { app } from 'electron';
+import { app, BrowserWindow, dialog } from 'electron';
 import { join } from 'path';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { PluginPermission } from '../types';
@@ -74,8 +74,33 @@ export class PermissionManager {
   private configDir: string;
   private grantsPath: string;
   private auditPath: string;
+  private getParentWindow?: () => BrowserWindow | null;
+  private permissionLabels: Record<PluginPermission, string> = {
+    'filesystem.read': '读取文件系统',
+    'filesystem.write': '写入文件系统',
+    'network': '网络访问',
+    'shell': '执行 Shell 命令',
+    'environment': '读取环境变量',
+    'terminal.rawAccess': '直接访问终端',
+  };
 
-  constructor() {
+  private permissionRisk: Record<PluginPermission, '高' | '中' | '低'> = {
+    'filesystem.read': '中',
+    'filesystem.write': '高',
+    'network': '中',
+    'shell': '高',
+    'environment': '中',
+    'terminal.rawAccess': '高',
+  };
+
+  private highRiskPermissions: PluginPermission[] = [
+    'filesystem.write',
+    'shell',
+    'terminal.rawAccess',
+  ];
+
+  constructor(getParentWindow?: () => BrowserWindow | null) {
+    this.getParentWindow = getParentWindow;
     this.configDir = join(app.getPath('home'), '.terminal');
     this.grantsPath = join(this.configDir, 'permission-grants.json');
     this.auditPath = join(this.configDir, 'audit-log.json');
@@ -178,6 +203,8 @@ export class PermissionManager {
     pluginName: string,
     permissions: PluginPermission[],
   ): Promise<boolean> {
+    const pendingPermissions: PluginPermission[] = [];
+
     for (const permission of permissions) {
       const status = this.getPermissionStatus(pluginName, permission);
 
@@ -187,12 +214,17 @@ export class PermissionManager {
       }
 
       if (status === PermissionStatus.PENDING) {
-        // 需要用户确认
-        const granted = await this.requestPermission(pluginName, permission);
-        if (!granted) {
+        pendingPermissions.push(permission);
+      }
+    }
+
+    if (pendingPermissions.length > 0) {
+      const granted = await this.requestPermissions(pluginName, pendingPermissions);
+      if (!granted) {
+        for (const permission of pendingPermissions) {
           this.addAuditEntry(pluginName, 'check', permission, 'User denied', false);
-          return false;
         }
+        return false;
       }
     }
 
@@ -222,24 +254,79 @@ export class PermissionManager {
   }
 
   /**
-   * 请求权限
+   * 批量请求权限
    */
-  private async requestPermission(
+  private async requestPermissions(
     pluginName: string,
-    permission: PluginPermission,
+    permissions: PluginPermission[],
   ): Promise<boolean> {
-    // TODO: 显示权限请求对话框
-    // 目前默认授予
-    const granted = true;
+    const sortedPermissions = [...permissions].sort((left, right) => {
+      const rank = { '高': 0, '中': 1, '低': 2 };
+      return rank[this.permissionRisk[left] || '中'] - rank[this.permissionRisk[right] || '中'];
+    });
 
-    this.grantPermission(pluginName, permission, granted);
-    this.addAuditEntry(
-      pluginName,
-      'request',
-      permission,
-      granted ? 'User granted' : 'User denied',
-      granted,
+    const details = sortedPermissions
+      .map((permission) => {
+        const risk = this.permissionRisk[permission] || '中';
+        const label = this.permissionLabels[permission] || permission;
+        return `[${risk}风险] ${label} (${permission})`;
+      })
+      .join('\n');
+
+    const requestedHighRiskPermissions = sortedPermissions.filter((permission) =>
+      this.highRiskPermissions.includes(permission),
     );
+    const hasHighRisk = requestedHighRiskPermissions.length > 0;
+    const highRiskDetail = hasHighRisk
+      ? `\n\n高风险权限需要二次确认；拒绝后本次插件加载会中止。\n高风险项: ${requestedHighRiskPermissions.join(', ')}`
+      : '';
+
+    const options: Electron.MessageBoxOptions = {
+      type: hasHighRisk ? 'warning' : 'question',
+      title: '插件权限请求',
+      message: `插件 "${pluginName}" 请求 ${permissions.length} 项权限`,
+      detail: `${details}\n\n仅授予你信任的插件。高风险权限可能读取/修改文件、执行命令或直接访问终端输入输出。${highRiskDetail}`,
+      buttons: ['授予', '拒绝'],
+      defaultId: 1,
+      cancelId: 1,
+    };
+
+    const parentWindow = this.getParentWindow?.();
+    const result = parentWindow
+      ? await dialog.showMessageBox(parentWindow, options)
+      : await dialog.showMessageBox(options);
+
+    let granted = result.response === 0;
+
+    if (granted && hasHighRisk) {
+      const confirmOptions: Electron.MessageBoxOptions = {
+        type: 'warning',
+        title: '确认高风险权限',
+        message: `确认授予 "${pluginName}" 高风险权限？`,
+        detail: `该插件将获得以下高风险能力:\n${requestedHighRiskPermissions
+          .map((permission) => `- ${this.permissionLabels[permission] || permission}`)
+          .join('\n')}\n\n只在插件来源可信且你理解影响时继续。`,
+        buttons: ['确认授予', '取消'],
+        defaultId: 1,
+        cancelId: 1,
+      };
+
+      const confirmResult = parentWindow
+        ? await dialog.showMessageBox(parentWindow, confirmOptions)
+        : await dialog.showMessageBox(confirmOptions);
+      granted = confirmResult.response === 0;
+    }
+
+    for (const permission of sortedPermissions) {
+      this.grantPermission(pluginName, permission, granted);
+      this.addAuditEntry(
+        pluginName,
+        'request',
+        permission,
+        granted ? 'User granted' : 'User denied',
+        granted,
+      );
+    }
 
     return granted;
   }

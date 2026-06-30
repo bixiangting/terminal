@@ -11,7 +11,7 @@
 import Database from 'better-sqlite3';
 import { app } from 'electron';
 import { join } from 'path';
-import { existsSync, mkdirSync } from 'fs';
+import { existsSync, mkdirSync, statSync } from 'fs';
 import { HISTORY } from '../../../shared/constants';
 
 /**
@@ -151,7 +151,7 @@ export class HistoryManager {
   /**
    * 查询历史记录
    */
-  query(options: HistoryQueryOptions = HistoryQueryOptions): HistoryEntry[] {
+  query(options: HistoryQueryOptions = {}): HistoryEntry[] {
     const {
       query,
       directory,
@@ -161,28 +161,39 @@ export class HistoryManager {
       orderBy = 'recent',
     } = options;
 
-    let sql = 'SELECT * FROM command_history WHERE 1=1';
+    const filters: string[] = [];
     const params: unknown[] = [];
 
     if (query) {
-      sql += ' AND (command LIKE ? OR command_masked LIKE ?)';
+      filters.push('(command LIKE ? OR command_masked LIKE ?)');
       params.push(`%${query}%`, `%${query}%`);
     }
 
     if (directory) {
-      sql += ' AND directory = ?';
+      filters.push('directory = ?');
       params.push(directory);
     }
 
     if (shellType) {
-      sql += ' AND shell_type = ?';
+      filters.push('shell_type = ?');
       params.push(shellType);
     }
 
-    if (orderBy === 'recent') {
-      sql += ' ORDER BY created_at DESC';
+    const whereClause = filters.length > 0 ? ` WHERE ${filters.join(' AND ')}` : '';
+    let sql: string;
+
+    if (orderBy === 'frequent') {
+      const aliasedWhereClause =
+        filters.length > 0
+          ? ` WHERE ${filters.map((filter) => filter.replace(/\b(command|command_masked|directory|shell_type)\b/g, 'h.$1')).join(' AND ')}`
+          : '';
+
+      sql = `SELECT h.* FROM command_history h
+        LEFT JOIN command_stats s ON s.command_key = SUBSTR(h.command, 1, INSTR(h.command || ' ', ' ') - 1)
+        ${aliasedWhereClause}
+        ORDER BY s.use_count DESC NULLS LAST, h.created_at DESC`;
     } else {
-      sql += ' ORDER BY created_at DESC';
+      sql = `SELECT * FROM command_history${whereClause} ORDER BY created_at DESC`;
     }
 
     sql += ' LIMIT ? OFFSET ?';
@@ -450,7 +461,6 @@ export class HistoryManager {
    * 获取数据库大小（字节）
    */
   getDatabaseSize(): number {
-    const { statSync } = require('fs');
     try {
       const stats = statSync(this.dbPath);
       return stats.size;

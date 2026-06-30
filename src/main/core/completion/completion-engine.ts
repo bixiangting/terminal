@@ -140,7 +140,6 @@ class LRUCache<K, V> {
     this.cache.clear();
   }
 }
-
 /**
  * 补全引擎类
  */
@@ -462,7 +461,7 @@ export class CompletionEngine extends EventEmitter {
 
     try {
       const { readdirSync, statSync } = await import('fs');
-      const { resolve, join, basename } = await import('path');
+      const { resolve, join, basename, dirname } = await import('path');
 
       // 解析路径
       let dir: string;
@@ -668,11 +667,4 @@ export class CompletionEngine extends EventEmitter {
     this.cache.clear();
     this.contextDetector.clearCache();
   }
-}
-
-// 辅助函数
-function dirname(path: string): string {
-  const parts = path.split('/');
-  parts.pop();
-  return parts.join('/') || '/';
 }

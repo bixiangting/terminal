@@ -10,8 +10,9 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
  * 历史记录条目
  */
 interface HistoryEntry {
+  id: number;
   command: string;
-  directory?: string;
+  directory: string;
   createdAt: Date;
 }
 
@@ -56,23 +57,21 @@ const formatTime = (date: Date): string => {
 
 // 搜索历史
 const searchHistory = async () => {
-  if (!searchQuery.value.trim()) {
-    results.value = [];
-    return;
-  }
-
   isLoading.value = true;
 
   try {
-    // TODO: 调用主进程的 history:search API
-    // 临时使用模拟数据
-    results.value = [
-      { command: 'git status', directory: '/Users/dev/project', createdAt: new Date(Date.now() - 3600000) },
-      { command: 'git commit -m "update"', directory: '/Users/dev/project', createdAt: new Date(Date.now() - 7200000) },
-      { command: 'npm run build', directory: '/Users/dev/app', createdAt: new Date(Date.now() - 86400000) },
-    ].filter((item) =>
-      item.command.toLowerCase().includes(searchQuery.value.toLowerCase()),
-    );
+    const entries = await window.electronAPI.history.search({
+      query: searchQuery.value.trim(),
+      limit: 30,
+      orderBy: searchQuery.value.trim() ? 'recent' : 'frequent',
+    });
+
+    results.value = entries.map((entry) => ({
+      id: entry.id,
+      command: entry.commandMasked || entry.command,
+      directory: entry.directory,
+      createdAt: new Date(entry.createdAt),
+    }));
   } catch (error) {
     console.error('Failed to search history:', error);
     results.value = [];
@@ -104,6 +103,7 @@ watch(
       searchQuery.value = '';
       results.value = [];
       selectedIndex.value = 0;
+      searchHistory();
       // 聚焦输入框
       setTimeout(() => {
         inputRef.value?.focus();
@@ -207,13 +207,13 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="history-search-list">
-          <div v-if="!hasResults && searchQuery" class="history-search-empty">
+          <div v-if="!hasResults && !isLoading" class="history-search-empty">
             未找到匹配的命令
           </div>
 
           <div
             v-for="(item, index) in results"
-            :key="index"
+            :key="item.id || `${item.command}-${index}`"
             class="history-item"
             :class="{ selected: index === selectedIndex }"
             @click="emit('select', item.command)"

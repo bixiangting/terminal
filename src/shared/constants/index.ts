@@ -2,6 +2,8 @@
  * 共享常量定义
  */
 
+const nodeProcess = typeof process !== 'undefined' ? process : undefined;
+
 // IPC 通道名称
 export const IPC_CHANNELS = {
   // PTY 相关
@@ -42,7 +44,7 @@ export const IPC_CHANNELS = {
 // 默认配置
 export const DEFAULT_CONFIG = {
   general: {
-    defaultShell: process.env.SHELL || '/bin/zsh',
+    defaultShell: nodeProcess?.env?.SHELL || '/bin/zsh',
     shellArgs: ['-l'],
     startupCommand: '',
     confirmOnClose: true,
@@ -129,11 +131,12 @@ export const APP_META = {
   HOMEPAGE: 'https://github.com/terminal/terminal',
 } as const;
 
-// 平台相关常量
+// 平台相关常量（兼容浏览器环境，process 只在 Node/Electron 中存在）
+const platform = nodeProcess?.platform || '';
 export const PLATFORM = {
-  IS_MAC: process.platform === 'darwin',
-  IS_WINDOWS: process.platform === 'win32',
-  IS_LINUX: process.platform === 'linux',
+  IS_MAC: platform === 'darwin',
+  IS_WINDOWS: platform === 'win32',
+  IS_LINUX: platform === 'linux',
 } as const;
 
 // Shell 路径

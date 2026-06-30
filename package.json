@@ -2,9 +2,9 @@
   "name": "terminal",
   "version": "0.1.0",
   "description": "智能命令行终端 - The Intelligent Terminal",
-  "author": "Termianl Team",
+  "author": "Terminal Team",
   "license": "MIT",
-  "main": "dist/main/index.js",
+  "main": "dist/main/main/index.js",
   "scripts": {
     "dev": "vite",
     "dev:electron": "npm run build:main && electron .",

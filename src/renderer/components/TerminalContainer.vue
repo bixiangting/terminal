@@ -15,7 +15,7 @@ const terminalStore = useTerminalStore();
     <div
       v-for="session in terminalStore.sessions"
       :key="session.id"
-      class="terminal-wrapper"
+      class="terminal-pane"
       :class="{ active: session.id === terminalStore.activeSessionId }"
     >
       <TerminalView :session-id="session.id" />
@@ -42,7 +42,7 @@ const terminalStore = useTerminalStore();
   overflow: hidden;
 }
 
-.terminal-wrapper {
+.terminal-pane {
   position: absolute;
   top: 0;
   left: 0;
@@ -51,7 +51,7 @@ const terminalStore = useTerminalStore();
   display: none;
 }
 
-.terminal-wrapper.active {
+.terminal-pane.active {
   display: block;
 }
 

@@ -5,7 +5,7 @@
 
 import { existsSync, readFileSync, readdirSync } from 'fs';
 import { join, basename } from 'path';
-import { execSync } from 'child_process';
+import { exec } from 'child_process';
 
 /**
  * 项目类型枚举
@@ -274,19 +274,29 @@ export class ContextDetector {
     }
 
     try {
-      const branch = this.execCommand('git branch --show-current', cwd) || 'main';
-      const hasChanges = this.execCommand('git status --porcelain', cwd)?.length > 0;
+      const [
+        branchOutput,
+        statusOutput,
+        remotesOutput,
+        branchesOutput,
+      ] = await Promise.all([
+        this.execCommand('git branch --show-current', cwd),
+        this.execCommand('git status --porcelain', cwd),
+        this.execCommand('git remote', cwd),
+        this.execCommand(
+          'git branch --sort=-committerdate --format="%(refname:short)" -10',
+          cwd,
+        ),
+      ]);
+
+      const branch = branchOutput || 'main';
+      const hasChanges = (statusOutput?.length ?? 0) > 0;
       const isRebasing = existsSync(join(cwd, '.git', 'rebase-merge')) ||
                          existsSync(join(cwd, '.git', 'rebase-apply'));
       const isMerging = existsSync(join(cwd, '.git', 'MERGE_HEAD'));
 
-      const remotesOutput = this.execCommand('git remote', cwd);
       const remotes = remotesOutput ? remotesOutput.split('\n').filter(Boolean) : [];
 
-      const branchesOutput = this.execCommand(
-        'git branch --sort=-committerdate --format="%(refname:short)" -10',
-        cwd,
-      );
       const recentBranches = branchesOutput
         ? branchesOutput.split('\n').filter(Boolean)
         : [];
@@ -368,17 +378,20 @@ export class ContextDetector {
   /**
    * 执行命令
    */
-  private execCommand(command: string, cwd: string): string | undefined {
-    try {
-      return execSync(command, {
+  private execCommand(command: string, cwd: string): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      exec(command, {
         cwd,
-        encoding: 'utf-8',
         timeout: 5000,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      }).trim();
-    } catch {
-      return undefined;
-    }
+        encoding: 'utf-8',
+      }, (error, stdout) => {
+        if (error) {
+          resolve(undefined);
+        } else {
+          resolve(stdout.trim());
+        }
+      });
+    });
   }
 
   /**

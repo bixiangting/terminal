@@ -177,6 +177,9 @@ export interface CommandRegistry {
 
   /** 获取所有命令 */
   getAll(): Map<string, CommandHandler>;
+
+  /** 清理所有注册 */
+  dispose(): void;
 }
 
 /**
@@ -190,6 +193,9 @@ export type CommandHandler = (...args: unknown[]) => Promise<unknown> | unknown;
 export interface CompletionRegistry {
   /** 注册补全提供者 */
   registerProvider(provider: CompletionProvider): Disposable;
+
+  /** 清理所有注册 */
+  dispose(): void;
 }
 
 /**
@@ -238,6 +244,9 @@ export interface EventEmitter {
 
   /** 触发事件 */
   emit(event: string, ...args: unknown[]): void;
+
+  /** 移除所有监听 */
+  dispose(): void;
 }
 
 /**

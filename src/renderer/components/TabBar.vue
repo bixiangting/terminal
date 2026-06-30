@@ -23,13 +23,18 @@ const handleCloseTab = async (id: string, event: Event) => {
 
 <template>
   <div class="tab-bar">
-    <div class="tab-bar__tabs">
+    <div class="tab-bar__tabs" role="tablist">
       <div
         v-for="session in terminalStore.sessions"
         :key="session.id"
         class="tab"
         :class="{ active: session.id === terminalStore.activeSessionId }"
+        role="tab"
+        :aria-selected="session.id === terminalStore.activeSessionId"
+        tabindex="0"
         @click="handleSelectTab(session.id)"
+        @keydown.enter="handleSelectTab(session.id)"
+        @keydown.space.prevent="handleSelectTab(session.id)"
       >
         <span class="tab__icon">⌨️</span>
         <span class="tab__title">{{ session.name }}</span>

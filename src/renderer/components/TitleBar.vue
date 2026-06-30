@@ -3,7 +3,7 @@
  */
 
 <script setup lang="ts">
-const isMac = window.electronAPI.platform.isMac;
+const isMac = window.electronAPI?.platform?.isMac ?? true;
 
 const handleMinimize = () => {
   window.electronAPI.window.minimize();

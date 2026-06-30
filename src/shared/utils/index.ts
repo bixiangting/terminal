@@ -3,10 +3,16 @@
  */
 
 /**
- * 生成唯一 ID
+ * 生成唯一 ID（兼容浏览器和 Node.js < 19）
+ * - 浏览器 / Node 19+：使用 crypto.randomUUID()
+ * - Node 18（Electron 28）：使用 Date.now + Math.random 回退
  */
 export function generateId(): string {
-  return Date.now().toString(36) + Math.random().toString(36).substring(2);
+  const c = globalThis.crypto;
+  if (c?.randomUUID) {
+    return c.randomUUID();
+  }
+  return Date.now().toString(36) + Math.random().toString(36).substring(2, 15);
 }
 
 /**
@@ -63,6 +69,8 @@ export function deepMerge<T extends Record<string, unknown>>(target: T, source: 
   const result = { ...target };
   for (const key in source) {
     if (Object.prototype.hasOwnProperty.call(source, key)) {
+      if (isUnsafeObjectKey(key)) continue;
+
       const sourceValue = source[key];
       const targetValue = result[key];
       if (
@@ -86,6 +94,13 @@ export function deepMerge<T extends Record<string, unknown>>(target: T, source: 
 }
 
 /**
+ * 防止配置/JSON 合并污染 Object 原型。
+ */
+export function isUnsafeObjectKey(key: string): boolean {
+  return key === '__proto__' || key === 'prototype' || key === 'constructor';
+}
+
+/**
  * 判断是否为普通输入状态（非交互式程序）
  */
 export function isNormalInputState(data: string): boolean {
@@ -95,14 +110,16 @@ export function isNormalInputState(data: string): boolean {
 }
 
 /**
- * 从路径中提取文件名
+ * 从路径中提取文件名（仅支持 POSIX 路径，使用 '/' 分隔）
+ * 主进程代码应优先使用 Node.js path 模块
  */
 export function basename(path: string): string {
   return path.split('/').pop() || path;
 }
 
 /**
- * 从路径中提取目录
+ * 从路径中提取目录（仅支持 POSIX 路径，使用 '/' 分隔）
+ * 主进程代码应优先使用 Node.js path 模块
  */
 export function dirname(path: string): string {
   const parts = path.split('/');
@@ -111,14 +128,16 @@ export function dirname(path: string): string {
 }
 
 /**
- * 判断是否为绝对路径
+ * 判断是否为绝对路径（仅支持 POSIX 路径，检查 '/' 前缀）
+ * 主进程代码应优先使用 Node.js path 模块
  */
 export function isAbsolute(path: string): boolean {
   return path.startsWith('/');
 }
 
 /**
- * 连接路径
+ * 连接路径（仅支持 POSIX 路径，使用 '/' 分隔）
+ * 主进程代码应优先使用 Node.js path 模块
  */
 export function joinPath(...parts: string[]): string {
   return parts
@@ -131,7 +150,8 @@ export function joinPath(...parts: string[]): string {
 }
 
 /**
- * 展开 ~ 路径
+ * 展开 ~ 路径（仅支持 POSIX 路径）
+ * 主进程代码应优先使用 Node.js path 模块
  */
 export function expandHome(path: string, home: string): string {
   if (path.startsWith('~')) {

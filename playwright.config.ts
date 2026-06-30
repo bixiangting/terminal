@@ -1,6 +1,4 @@
-import { defineConfig, devices } from '@playwright/test';
-import { ElectronApplication, Page, _electron as electron } from 'playwright';
-import path from 'path';
+import { defineConfig, devices } from 'playwright/test';
 
 /**
  * Playwright 配置

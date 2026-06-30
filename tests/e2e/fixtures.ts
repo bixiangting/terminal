@@ -2,7 +2,8 @@
  * E2E 测试固件
  */
 
-import { test as base, expect, ElectronApplication, Page, _electron as electron } from 'playwright';
+import { test as base, expect } from 'playwright/test';
+import { ElectronApplication, Page, _electron as electron } from 'playwright';
 import path from 'path';
 
 /**
@@ -20,7 +21,7 @@ export const test = base.extend<TestFixtures>({
   electronApp: async ({}, use) => {
     // 启动 Electron 应用
     const app = await electron.launch({
-      args: [path.join(__dirname, '../../dist/main/index.js')],
+      args: [path.join(__dirname, '../../dist/main/main/index.js')],
       env: {
         ...process.env,
         NODE_ENV: 'test',
